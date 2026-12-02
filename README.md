@@ -172,6 +172,15 @@ Two target types are supported:
   `BW_LIMIT`). Retention `count` keeps only the newest `KEEP` archives per
   prefix, pruned over ssh after each successful upload.
 
+  **TrueNAS / ZFS note:** the rsync transfer writes via the ssh POSIX user, not
+  via an SMB/NFS share ACL. On a ZFS dataset the `aclmode` property can reject
+  the receiver's file creation (`EPERM`, rsync rc 23) even though
+  `--check-targets` reports the base path writable. Set the target dataset
+  owner/group to the ssh user (or a group with `rwx`) and use `zfs set
+  aclmode=passthrough <dataset>`, or point the target at a dedicated dataset
+  (which defaults to `passthrough`). The preflight cannot detect this ZFS
+  quirk.
+
 Each target is attempted independently; one failing never blocks the others, and
 the local archive is always kept (per `RETENTION_DAYS`). `backup_success` reflects
 the **local archive**, `backup_all_targets_success` reflects delivery to **all**
@@ -464,7 +473,17 @@ transient-looking path isn't necessarily safe to exclude everywhere, and "no
 database signature found" isn't a safety proof — so `--write`/`--yes` never
 applies them on their own. Add `--apply-bind-ignore` and/or
 `--apply-stop-policy` to also apply them, or approve each one individually in
-interactive mode; `--print` only ever prints them:
+interactive mode; `--print` only ever prints them.
+
+The `BIND_IGNORE` candidate logic treats a bind mounted into several places as a
+"shared" source and suggests ignoring it. For mounts that are all within the
+**same** stack this is a false positive — the archive deduplicates one source to a
+single copy already, and excluding it would wrongly drop needed data from the DR
+archive (e.g. a stack's TLS private key). Review a suggestion before accepting,
+and prefer stack-scoped entries (`stack:/path`) when only one stack should omit a
+shared source.
+
+For example:
 
 ```bash
 sudo ./docker-backup-init.sh --write --apply-bind-ignore --apply-stop-policy
